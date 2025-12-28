@@ -1,0 +1,366 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Ant vs Beetles - Pixel Edition</title>
+    <style>
+        body {
+            margin: 0;
+            padding: 0;
+            background: #1a1a1a;
+            overflow: hidden;
+            font-family: 'Courier New', Courier, monospace;
+        }
+        canvas {
+            display: block;
+            background: #ffffff; 
+            image-rendering: pixelated; 
+        }
+        #ui {
+            position: absolute;
+            top: 20px;
+            left: 20px;
+            color: black; 
+            font-size: 24px;
+            text-shadow: 1px 1px 2px rgba(255,255,255,0.5);
+            pointer-events: none;
+            user-select: none;
+        }
+        #restartBtn {
+            position: absolute;
+            top: 50%;
+            left: 50%;
+            transform: translate(-50%, -50%);
+            padding: 20px 40px;
+            font-size: 24px;
+            font-family: 'Courier New', Courier, monospace;
+            background: #000;
+            color: #fff;
+            border: 4px solid #ffeb3b;
+            cursor: pointer;
+            display: none; 
+            z-index: 10;
+        }
+        #restartBtn:hover {
+            background: #333;
+        }
+    </style>
+</head>
+<body>
+
+    <div id="ui">Score: <span id="score">0</span> | Lives: <span id="lives">3</span></div>
+    <button id="restartBtn" onclick="location.reload()">GAME OVER - RESTART</button>
+    <canvas id="gameCanvas"></canvas>
+
+    <script>
+        const canvas = document.getElementById('gameCanvas');
+        const ctx = canvas.getContext('2d');
+        const scoreElement = document.getElementById('score');
+        const livesElement = document.getElementById('lives');
+        const restartBtn = document.getElementById('restartBtn');
+
+        canvas.width = window.innerWidth;
+        canvas.height = window.innerHeight;
+
+        let score = 0;
+        let lives = 3;
+        let gameActive = true;
+        let mousePos = { x: 0, y: 0 };
+
+        const keys = { w: false, a: false, s: false, d: false };
+        const bullets = [];
+        const enemyBullets = []; 
+        const beetles = [];
+
+        const antImg = new Image();
+        antImg.src = 'Ant.png'; 
+
+        const beetleImg = new Image();
+        beetleImg.src = 'beetle.png';
+
+        class Ant {
+            constructor(isPlayer = true) {
+                this.resetPosition();
+                this.radius = 15;
+                this.speed = 5;
+                this.angle = 0;
+                this.scale = 1;
+                this.isPlayer = isPlayer;
+            }
+
+            resetPosition() {
+                this.x = canvas.width / 2;
+                this.y = canvas.height / 2;
+            }
+
+            draw() {
+                ctx.save();
+                ctx.translate(this.x, this.y);
+                ctx.rotate(this.angle);
+                const size = (this.isPlayer ? 60 : 45) * this.scale;
+                ctx.drawImage(antImg, -size/2, -size/2, size, size);
+                ctx.restore();
+                if (this.scale < 1) this.scale += 0.05;
+            }
+
+            update() {
+                if (this.isPlayer) {
+                    this.angle = Math.atan2(mousePos.y - this.y, mousePos.x - this.x);
+                    if (keys.w && this.y > this.radius) this.y -= this.speed;
+                    if (keys.s && this.y < canvas.height - this.radius) this.y += this.speed;
+                    if (keys.a && this.x > this.radius) this.x -= this.speed;
+                    if (keys.d && this.x < canvas.width - this.radius) this.x += this.speed;
+                } else {
+                    let moveX = 0;
+                    let moveY = 0;
+                    let nearestBeetle = null;
+                    let minDist = Infinity;
+
+                    beetles.forEach(b => {
+                        const d = Math.hypot(b.x - this.x, b.y - this.y);
+                        if (d < minDist) {
+                            minDist = d;
+                            nearestBeetle = b;
+                        }
+                    });
+
+                    if (nearestBeetle && minDist < 200) {
+                        const evadeAngle = Math.atan2(this.y - nearestBeetle.y, this.x - nearestBeetle.x);
+                        moveX = Math.cos(evadeAngle);
+                        moveY = Math.sin(evadeAngle);
+                        this.angle = Math.atan2(nearestBeetle.y - this.y, nearestBeetle.x - this.x);
+                    } else if (beetles.length > 0) {
+                        this.angle = Math.atan2(beetles[0].y - this.y, beetles[0].x - this.x);
+                    }
+
+                    let nextX = this.x + moveX * (this.speed * 0.8);
+                    let nextY = this.y + moveY * (this.speed * 0.8);
+
+                    if (nextX > this.radius && nextX < canvas.width - this.radius) this.x = nextX;
+                    if (nextY > this.radius && nextY < canvas.height - this.radius) this.y = nextY;
+                }
+            }
+            
+            shootFeedback() {
+                this.scale = 0.8;
+            }
+        }
+
+        class Bullet {
+            constructor(x, y, targetX, targetY, color = '#ffeb3b') {
+                this.x = x;
+                this.y = y;
+                this.radius = 4;
+                this.speed = 12;
+                const angle = Math.atan2(targetY - y, targetX - x);
+                this.vx = Math.cos(angle) * this.speed;
+                this.vy = Math.sin(angle) * this.speed;
+                this.color = color;
+            }
+
+            draw() {
+                ctx.beginPath();
+                ctx.arc(this.x, this.y, this.radius, 0, Math.PI * 2);
+                ctx.fillStyle = this.color;
+                ctx.fill();
+                ctx.stroke();
+                ctx.closePath();
+            }
+
+            update() {
+                this.x += this.vx;
+                this.y += this.vy;
+            }
+        }
+
+        class Beetle {
+            constructor(isBoss = false) {
+                this.isBoss = isBoss;
+                this.radius = isBoss ? 40 : 18;
+                if (Math.random() < 0.5) {
+                    this.x = Math.random() < 0.5 ? -this.radius : canvas.width + this.radius;
+                    this.y = Math.random() * canvas.height;
+                } else {
+                    this.x = Math.random() * canvas.width;
+                    this.y = Math.random() < 0.5 ? -this.radius : canvas.height + this.radius;
+                }
+                
+                this.speed = isBoss ? 3 : (1.5 + (score / 200));
+                this.maxHealth = isBoss ? 20 : (1 + Math.floor(score / 100));
+                this.health = this.maxHealth;
+                this.canShoot = isBoss || false;
+                this.lastShotTime = 0;
+                this.shotCooldown = isBoss ? 500 : 2000; // Boss shoots 4x faster
+            }
+
+            draw() {
+                ctx.save();
+                ctx.translate(this.x, this.y);
+                const angle = Math.atan2(player.y - this.y, player.x - this.x);
+                ctx.rotate(angle);
+                
+                if (this.isBoss) {
+                    ctx.shadowBlur = 20;
+                    ctx.shadowColor = "purple";
+                } else if (this.canShoot) {
+                    ctx.shadowBlur = 10;
+                    ctx.shadowColor = "red";
+                }
+                
+                const drawSize = this.isBoss ? 100 : 50;
+                ctx.drawImage(beetleImg, -drawSize/2, -drawSize/2, drawSize, drawSize);
+                ctx.restore();
+
+                const barWidth = this.isBoss ? 80 : 30;
+                const barHeight = 4;
+                const healthPercent = this.health / this.maxHealth;
+                ctx.fillStyle = 'red';
+                ctx.fillRect(this.x - barWidth / 2, this.y - this.radius - 15, barWidth, barHeight);
+                ctx.fillStyle = '#00ff00';
+                ctx.fillRect(this.x - barWidth / 2, this.y - this.radius - 15, barWidth * healthPercent, barHeight);
+            }
+
+            update(playerX, playerY) {
+                const angle = Math.atan2(playerY - this.y, playerX - this.x);
+                this.x += Math.cos(angle) * this.speed;
+                this.y += Math.sin(angle) * this.speed;
+
+                if (this.canShoot) {
+                    const now = Date.now();
+                    if (now - this.lastShotTime > this.shotCooldown) {
+                        enemyBullets.push(new Bullet(this.x, this.y, playerX, playerY, this.isBoss ? 'purple' : 'red'));
+                        this.lastShotTime = now;
+                    }
+                }
+            }
+        }
+
+        const player = new Ant(true);
+        const sidekick = new Ant(false);
+
+        function handlePlayerHit() {
+            lives--;
+            livesElement.innerText = lives;
+            if (lives <= 0) {
+                gameActive = false;
+                restartBtn.style.display = 'block';
+            } else {
+                player.resetPosition();
+                beetles.length = 0;
+                enemyBullets.length = 0;
+            }
+        }
+
+        window.addEventListener('mousemove', (e) => {
+            mousePos.x = e.clientX;
+            mousePos.y = e.clientY;
+        });
+
+        window.addEventListener('keydown', (e) => { 
+            const key = e.key.toLowerCase();
+            keys[key] = true; 
+            if (key === 'p' && gameActive) {
+                bullets.push(new Bullet(player.x, player.y, mousePos.x, mousePos.y));
+                player.shootFeedback(); 
+            }
+        });
+
+        window.addEventListener('keyup', (e) => { keys[e.key.toLowerCase()] = false; });
+
+        setInterval(() => {
+            if (gameActive && beetles.length > 0) {
+                const target = beetles[0];
+                bullets.push(new Bullet(sidekick.x, sidekick.y, target.x, target.y));
+                sidekick.shootFeedback();
+            }
+        }, 100);
+
+        function spawnLoop() {
+            if (gameActive) {
+                let newBeetle;
+                
+                const hasBoss = beetles.some(b => b.isBoss);
+                // Boss spawns ONLY at score 1000 and if no boss is present
+                if (score >= 1000 && !hasBoss) {
+                    newBeetle = new Beetle(true);
+                } else {
+                    newBeetle = new Beetle(false);
+                    const currentEliteInArena = beetles.some(b => b.canShoot && !b.isBoss);
+                    if (!currentEliteInArena && score >= 100) {
+                        newBeetle.canShoot = true;
+                    }
+                }
+
+                beetles.push(newBeetle);
+                setTimeout(spawnLoop, Math.max(200, 1200 - score));
+            }
+        }
+
+        function animate() {
+            if (!gameActive) return;
+            ctx.clearRect(0, 0, canvas.width, canvas.height);
+
+            player.update();
+            player.draw();
+            sidekick.update();
+            sidekick.draw();
+
+            bullets.forEach((bullet, index) => {
+                bullet.update();
+                bullet.draw();
+                if (bullet.x < 0 || bullet.x > canvas.width || bullet.y < 0 || bullet.y > canvas.height) {
+                    bullets.splice(index, 1);
+                }
+            });
+
+            enemyBullets.forEach((eb, index) => {
+                eb.update();
+                eb.draw();
+                const distToPlayer = Math.hypot(player.x - eb.x, player.y - eb.y);
+                if (distToPlayer < player.radius + eb.radius) {
+                    enemyBullets.splice(index, 1);
+                    handlePlayerHit();
+                }
+                if (eb.x < 0 || eb.x > canvas.width || eb.y < 0 || eb.y > canvas.height) {
+                    enemyBullets.splice(index, 1);
+                }
+            });
+
+            beetles.forEach((beetle, bIndex) => {
+                beetle.update(player.x, player.y);
+                beetle.draw();
+
+                const distToPlayer = Math.hypot(player.x - beetle.x, player.y - beetle.y);
+                if (distToPlayer < player.radius + beetle.radius) {
+                    handlePlayerHit();
+                }
+
+                bullets.forEach((bullet, buIndex) => {
+                    const distToBullet = Math.hypot(bullet.x - beetle.x, bullet.y - beetle.y);
+                    if (distToBullet < bullet.radius + beetle.radius) {
+                        beetle.health -= 1;
+                        bullets.splice(buIndex, 1);
+                        if (beetle.health <= 0) {
+                            beetles.splice(bIndex, 1);
+                            score += beetle.isBoss ? 500 : 10;
+                            scoreElement.innerText = score;
+                        }
+                    }
+                });
+            });
+
+            requestAnimationFrame(animate);
+        }
+
+        spawnLoop();
+        animate();
+
+        window.addEventListener('resize', () => {
+            canvas.width = window.innerWidth;
+            canvas.height = window.innerHeight;
+        });
+
+    </script>
+</body>
+</html>
